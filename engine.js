@@ -1,0 +1,117 @@
+// Gallery optimiser: pure functions shared by the page and the tests.
+// tag kinds: has (count cards matching), same (best group sharing a value), diff (distinct values, one card each)
+(function (root) {
+  const GRADES = ['D', 'C', 'B', 'A', 'S'];
+  const tier = (t, n) => { let p = 0; for (const [c, v] of t.tiers) if (n >= c) p = v; return p; };
+  const has = (t, c) => t.by === 'fo' ? !!c.fo : t.by === 'holo' ? !!c.holo : t.vals ? (Array.isArray(c[t.by]) ? c[t.by].some(v => t.vals.includes(v)) : t.vals.includes(c[t.by])) : c[t.by] >= t.min;
+  const cut = (s, p) => Math.floor(s * p / 100 + 1e-9);
+
+  function prep(cards, tags) { for (const c of cards) { let m = 0; tags.forEach((t, i) => { if (t.kind === 'has' && has(t, c)) m |= 1 << i; }); c.m = m; } return cards; }
+
+  // cards must have been through prep(); detail=true also returns the tag breakdown
+  function score(team, tags, detail) {
+    let base = 0, bonus = 0; const hit = detail ? [] : null;
+    for (const c of team) base += c.score;
+    for (let i = 0; i < tags.length; i++) {
+      const t = tags[i]; let n = 0, sum = 0, pct = 0, who;
+      if (t.kind === 'has') { const b = 1 << i; for (const c of team) if (c.m & b) { n++; sum += c.score; } pct = tier(t, n); }
+      else {
+        const g = new Map();
+        for (const c of team) { const e = g.get(c[t.by]); if (!e) g.set(c[t.by], [1, c.score, c.score]); else { e[0]++; e[1] += c.score; if (c.score > e[2]) e[2] = c.score; } }
+        if (t.kind === 'same') { let bv = 0; for (const [k, e] of g) { const p = tier(t, e[0]), v = p * e[1]; if (v > bv) { bv = v; n = e[0]; sum = e[1]; pct = p; who = k; } } }
+        else { n = g.size; pct = tier(t, n); if (pct) for (const e of g.values()) sum += e[2]; }
+      }
+      if (pct) { const add = cut(sum, pct); bonus += add; if (hit) hit.push({ i, name: t.name, n, pct, add, who }); }
+    }
+    return detail ? { base, bonus, total: base + bonus, tags: hit } : base + bonus;
+  }
+  const gradeOf = (total, th) => { let g = null; for (const k of GRADES) if (th[k] != null && total >= th[k]) g = k; return g; };
+  const costOf = t => { let s = 0; for (const c of t) s += c.cost; return s; };
+
+  // Treat the team's current bonuses as fixed, pick the best cards for them, repeat until it settles.
+  function settle(team, pool, size, tags, lam) {
+    let best = team, bv = score(team, tags) - lam * costOf(team);
+    for (let k = 0; k < 6; k++) {
+      const hits = score(best, tags, true).tags;
+      const val = c => { let p = 100; for (const h of hits) { const t = tags[h.i]; if (t.kind === 'has' ? c.m >> h.i & 1 : t.kind === 'same' ? c[t.by] === h.who : false) p += h.pct; } return c.score * p / 100 - lam * c.cost; };
+      const next = pool.map(c => [val(c), c]).sort((a, b) => b[0] - a[0]).slice(0, size).map(x => x[1]), v = score(next, tags) - lam * costOf(next);
+      if (v <= bv + 1e-6) break; best = next; bv = v;
+    }
+    return best;
+  }
+  function climb(team, pool, tags, lam) {
+    team = team.slice(); let val = score(team, tags) - lam * costOf(team), cost = costOf(team);
+    for (let pass = 0; pass < 25; pass++) {
+      let moved = false; const inT = new Set(team);
+      for (const c of pool) {
+        if (inT.has(c)) continue; let bi = -1, bv = val + 1e-6;
+        for (let i = 0; i < team.length; i++) { const o = team[i]; team[i] = c; const v = score(team, tags) - lam * (cost - o.cost + c.cost); team[i] = o; if (v > bv) { bv = v; bi = i; } }
+        if (bi >= 0) { inT.delete(team[bi]); cost += c.cost - team[bi].cost; team[bi] = c; inT.add(c); val = bv; moved = true; }
+      }
+      if (!moved) break;
+    }
+    return team;
+  }
+  // Swap for cheaper cards while the grade still holds.
+  function trim(team, pool, tags, need) {
+    team = team.slice(); const by = pool.slice().sort((a, b) => a.cost - b.cost || b.score - a.score);
+    for (let go = true; go;) { go = false; const inT = new Set(team);
+      for (let i = 0; i < team.length; i++) { const old = team[i]; if (!old.cost) continue;
+        for (const c of by) { if (c.cost >= old.cost) break; if (inT.has(c)) continue; team[i] = c; if (score(team, tags) >= need) { inT.delete(old); inT.add(c); go = true; break; } team[i] = old; } } }
+    return team;
+  }
+  function shortlist(all, size) {
+    const n = Math.ceil(size * 1.3), keep = new Set(all.filter(c => c.owned).sort((a, b) => !!b.fo - !!a.fo || b.score - a.score).slice(0, 60));
+    const add = f => all.slice().sort((a, b) => f(b) - f(a)).slice(0, n).forEach(c => keep.add(c));
+    add(c => c.score); add(c => -c.cost + c.score / 1e6); add(c => c.score / (c.cost + 200)); add(c => c.score / (c.cost + 5000));
+    return [...keep];
+  }
+
+  function solve(set, cards, own, tags) {
+    const all = [];
+    for (const c of cards) { const o = own[c.id]; if (o || c.price != null) all.push(Object.assign({}, c, { fo: o === 'fo', owned: !!o, cost: o ? 0 : c.price })); }
+    if (all.length < set.size) return { short: set.size - all.length, plans: {}, best: null, max: null };
+    prep(all, tags);
+    const id = new Map(all.map(c => [c.id, c])), pool = shortlist(all, set.size), inPool = new Set(pool), seeds = [];
+    for (const g in set.seeds || {}) { const t = set.seeds[g].map(i => id.get(i)); if (t.length === set.size && t.every(Boolean)) { seeds.push(t); for (const c of t) if (!inPool.has(c)) { inPool.add(c); pool.push(c); } } }
+    const fo = pool.filter(c => c.fo).sort((a, b) => b.score - a.score), ft = tags.find(t => t.by === 'fo'), fill = (first, f) => [...new Set([...first, ...pool.slice().sort((a, b) => f(b) - f(a))])].slice(0, set.size);
+    const cand = lam => {
+      const f = c => c.score - lam * c.cost, out = [fill([], f)];
+      if (ft) for (const [n] of ft.tiers) if (fo.length >= n) out.push(fill(fo.slice(0, n), f));
+      if (fo.length) out.push(fill(fo.slice(0, set.size), f));
+      const T = out.map(t => settle(t, pool, set.size, tags, lam)).map(t => [score(t, tags) - lam * costOf(t), t]).sort((a, b) => b[0] - a[0]);
+      return climb(T[0][1], pool, tags, lam);
+    };
+    const seen = [cand(0), ...seeds].map(t => [score(t, tags), costOf(t), t]);
+    seen.push(...seeds.slice(-1).map(t => climb(t, pool, tags, 0)).map(t => [score(t, tags), costOf(t), t]));
+    for (let l = 0.003; l < 60; l *= 3.2) { const t = cand(l); seen.push([score(t, tags), costOf(t), t]); }
+    const pack = team => { const s = score(team, tags, true); return { team, ...s, cost: costOf(team), grade: gradeOf(s.total, set.grades) }; };
+    const top = seen.reduce((a, b) => b[0] > a[0] || (b[0] === a[0] && b[1] < a[1]) ? b : a), max = pack(top[2]), plans = {};
+    for (const g of GRADES) {
+      const need = set.grades[g]; if (need == null || max.total < need) continue;
+      const opts = seen.filter(x => x[0] >= need).sort((a, b) => a[1] - b[1]).slice(0, 3).map(x => trim(x[2], pool, tags, need));
+      plans[g] = pack(opts.reduce((a, b) => costOf(b) < costOf(a) ? b : a));
+      plans[g].tight = plans[g].total < need * 1.02;
+    }
+    for (let i = GRADES.length - 1, up = null; i >= 0; i--) { const p = plans[GRADES[i]]; if (p) { if (up && up.cost < p.cost) plans[GRADES[i]] = up; up = plans[GRADES[i]]; } }
+    return { plans, best: max.grade, max };
+  }
+  // Fewest cards of this team you would have to pack yourself instead of buying to reach `need`.
+  function extraFirstOwners(team, tags, need) {
+    const t = team.map(x => ({ ...x })), rest = t.filter(x => !x.fo).sort((a, b) => b.score - a.score);
+    for (let i = 0; i < rest.length; i++) { rest[i].fo = true; prep(t, tags); if (score(t, tags) >= need) return i + 1; }
+    return null;
+  }
+  root.Gallery = { GRADES, prep, score, gradeOf, solve, extraFirstOwners };
+})(typeof self !== 'undefined' ? self : globalThis);
+// As a web worker: first message loads the data, later ones ask for one set.
+if (typeof importScripts === 'function') {
+  let by, sets, tags; const G = self.Gallery;
+  onmessage = ({ data: m }) => {
+    if (m.cards) { by = new Map(m.cards.map(c => [c.id, c])); sets = new Map(m.sets.map(s => [s.id, s])); tags = m.tags; return; }
+    const s = sets.get(m.id), r = G.solve(s, s.cards.map(i => by.get(i)), m.own, tags), slim = p => p && { ...p, team: p.team.map(c => c.id) };
+    const next = G.GRADES.slice(G.GRADES.indexOf(r.best) + 1).find(g => s.grades[g] != null), plans = {};
+    for (const g in r.plans) plans[g] = slim(r.plans[g]);
+    postMessage({ key: m.key, id: m.id, r: { short: r.short, best: r.best, plans, max: slim(r.max), next, extra: r.max && next ? G.extraFirstOwners(r.max.team, tags, s.grades[next]) : null } });
+  };
+}
