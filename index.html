@@ -42,10 +42,14 @@ nav button{background:transparent;color:#fff;border-color:#ffffff80}nav [aria-cu
 .real.foil::after{content:"Holo";position:absolute;right:4%;top:4%;padding:1px 7px;border-radius:9px;font-size:13px;color:#231436;background:linear-gradient(120deg,#ffb3dc,#a9dcff 50%,#fff2a0)}
 .album:has(.real){grid-template-columns:repeat(auto-fill,minmax(165px,1fr))}
 .need .real{filter:grayscale(1) opacity(.5)}.fo .real{filter:drop-shadow(0 0 5px #ffb800)}
+.ask{display:grid;gap:14px;max-width:760px;margin-bottom:28px}.ask label{font-weight:600;display:grid;gap:6px}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:8px}.seg [aria-pressed=true]{background:var(--red);color:#fff;border-color:var(--red)}
+.rows{list-style:none;margin:12px 0 30px;padding:0;max-width:900px}.rows li{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}.rows li>:first-child{flex:1 1 200px}.rows select{flex:1 1 220px;max-width:100%}
+.big{display:grid;grid-template-columns:auto 1fr;gap:6px 20px;align-items:center;background:var(--slot);border-radius:12px;padding:18px;margin:14px 0 26px}.big>.num{font-size:96px;color:var(--red);line-height:.85}:root[data-theme=dark] .big>.num{color:#ff7d8c}.big h2{margin-bottom:4px}
 header.band{padding-top:calc(16px + env(safe-area-inset-top))}main{padding-bottom:calc(32px + env(safe-area-inset-bottom))!important}button,select{touch-action:manipulation}form{display:grid;gap:12px;max-width:420px}
 </style></head><body>
 <header class="band"><h1>Gallery sticker album</h1><p id="stamp">Opening the album…</p>
-<nav><button id="n-sets">Sets</button><button id="n-cards">My cards</button><button id="n-buy">Shopping list</button></nav></header>
+<nav><button id="n-check">Check a team</button><button id="n-sets">Sets</button><button id="n-cards">My cards</button><button id="n-buy">Shopping list</button></nav></header>
 <main class="band" id="main"></main>
 <script src="data.js"></script>
 <script src="app.js"></script>

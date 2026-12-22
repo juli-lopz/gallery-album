@@ -4,7 +4,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt() 
 const plain = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const EA = 'https://www.ea.com/ea-sports-fc/ultimate-team/web-app/content/27A3C9F1-6B2E-4D7A-8C1F-2E9B5A4D6C7E/2027/fut/items/images/mobile/';
 let D, W, by = new Map(), setOf = new Map(), own = {}, list = {}, memo = {}, aim = {}, note = '', ref = null, ready = false, box = '';
-let f = { q: '', grp: '', sort: 'name', cq: '', sq: '', only: false };
+let f = { q: '', grp: '', sort: 'name', cq: '', sq: '', only: false, names: '', team: '', as: 'fo' };
+let found1 = null, chk = null;
 try { own = JSON.parse(localStorage.gOwn || '{}'); list = JSON.parse(localStorage.gList || '{}'); } catch {}
 const keep = () => { try { localStorage.gOwn = JSON.stringify(own); localStorage.gList = JSON.stringify(list); } catch {} };
 let writing = false, again = false;
@@ -67,10 +68,50 @@ function viewCards() { const v = Object.values(own), n = v.filter(x => x === 'fo
 function viewBuy() { const m = new Map(), wait = []; for (const i in list) { const s = setOf.get(i); if (!s) continue; const r = fresh(s); if (!r) { want(s, true); wait.push(s); continue; } const p = r.plans[r.plans[list[i]] ? list[i] : r.best]; if (p) for (const c of p.team) if (!own[c]) (m.get(c) || m.set(c, []).get(c)).push(s.name); }
   const L = [...m].map(([i, n]) => [by.get(i), n]).sort((a, b) => b[0].price - a[0].price), t = L.reduce((a, x) => a + x[0].price, 0);
   main.innerHTML = (wait.length ? `<p class="msg">Working out ${wait.length} more sets…</p>` : '') + (L.length ? `<div class="top"><div><span class="num">${fmt(t)}</span><p class="mut">coins for ${L.length} cards</p></div></div><p class="mut">A card counts for the Gallery even after you sell it, so buy one, place it, and sell it on. Marked cards leave this list.</p><div class="album">${L.map(([c, n]) => sticker(c, `<span class="mut">For ${esc(n.join(', '))}</span>`)).join('')}</div>` : wait.length ? '' : `<h2>Nothing to buy</h2><p>Open a set, pick the grade you want and add it to your shopping list. The cards you're missing land here.</p>`); }
-const here = () => { const h = location.hash.slice(1); return h || 'sets'; };
+
+/* ---- check a team: read typed names, mark them, grade them ---- */
+const words = s => plain(s).replace(/[^a-z0-9 ]/g, ' ').split(' ').filter(Boolean);
+function near(a, b) { if (Math.abs(a.length - b.length) > 1 || a.length < 5) return false; let i = 0; while (i < a.length && a[i] === b[i]) i++; let x = a.length, y = b.length; while (x > i && y > i && a[x - 1] === b[y - 1]) { x--; y--; } return x - i <= 1 && y - i <= 1; }
+function fit(q, c) { const n = c.words; if (q.join(' ') === n.join(' ')) return 100; if (n.length && n.every(w => q.includes(w))) return 80 + n.length; if (q.every(w => n.includes(w))) return 75;
+  if (q.every(w => n.some(x => x.startsWith(w) && w.length > 2))) return 60; if (n.some(x => q.some(w => near(w, x)))) return 40; return 0; }
+function readLine(line) { let as = null, t = ' ' + plain(line) + ' '; const take = re => { const m = t.match(re); if (m) t = t.replace(re, ' '); return !!m; };
+  if (take(/\b(bought|market|not first owner)\b/)) as = 'own'; if (take(/\b(first owner|fo|packed)\b/)) as = as || 'fo';
+  const holo = take(/\b(holographic|holo)\b/), r = t.match(/\b([4-9]\d)\b/); if (r) t = t.replace(r[0], ' '); const ver = [['totw', 3], ['team of the week', 3], ['icon', 12], ['hero', 72]].find(v => take(new RegExp('\\b' + v[0] + '\\b')));
+  return { line: line.trim(), q: words(t), as, holo, rating: r ? +r[1] : null, rar: ver ? ver[1] : null }; }
+function options(l, pool) { if (!l.q.length) return []; let L = pool.map(c => [fit(l.q, c), c]).filter(x => x[0]); if (!L.length) return []; const top = Math.max(...L.map(x => x[0])); L = L.filter(x => x[0] >= Math.min(top, 75) && (top < 75 || x[0] >= 75));
+  const w = ([f, c]) => f * 10 + (l.rating ? (c.rating === l.rating ? 500 : 0) : 0) + (l.rar ? (c.rar === l.rar ? 400 : 0) : c.rar === 0 ? 60 : 0) + (c.holo === l.holo ? 40 : 0) - (l.rating || l.rar ? 0 : c.rating / 10); return L.sort((a, b) => w(b) - w(a)).slice(0, 40).map(x => x[1]); }
+function readNames() { const L = f.names.split(/[\n,;]+/).filter(x => x.trim()).map(readLine); let s = setOf.get(f.team);
+  if (!s && L.length) { const n = new Map(); for (const l of L) { const clubs = new Set(options(l, D.cards).map(c => c.club)); for (const x of D.sets) if (x.clubs && [...x.clubs].some(k => clubs.has(k))) n.set(x, (n.get(x) || 0) + 1); } s = [...n].sort((a, b) => b[1] - a[1])[0]?.[0]; }
+  if (!s) return { none: true, L }; const pool = s.cards.map(i => by.get(i)), used = new Set();
+  for (const l of L) { l.opts = options(l, pool); const c = l.opts.find(c => !used.has(c.id)); l.id = c?.id; if (c) used.add(c.id); l.unsure = c && (new Set(l.opts.filter(o => fit(l.q, o) === fit(l.q, c)).map(o => o.pid)).size > 1 || fit(l.q, c) < 60); }
+  return { s: s.id, L }; }
+const label = c => `${c.name} ${c.rating} ${c.version}${c.holo ? ' holo' : ''}`;
+function ask(s) { const mine = {}; for (const i of ownedIn(s)) mine[i] = own[i]; W.postMessage({ check: true, id: s.id, key: keyOf(s), own: mine }); }
+const nm = i => { const c = by.get(i); return `${esc(c.name)} ${esc(c.rating)}${c.rar ? ' ' + esc(c.version) : ''}${c.holo ? ' holo' : ''}`; };
+function result(s, k, r) { const T = GR.slice(GR.indexOf(k.now) + 1).filter(g => s.grades[g] != null), next = T[0], rows = T.filter((g, i) => !(r.plans[g] && r.plans[T[i + 1]] && r.plans[T[i + 1]].cost <= r.plans[g].cost));
+  let h = `<h2>${esc(s.name)}</h2><div class="big"><span class="num">${k.now || '–'}</span><div><h3>${k.full ? k.now ? `Your cards make grade ${k.now} today` : 'Your cards fill the set but miss grade D' : `You have ${k.have} of ${s.size} cards`}</h3><p>${fmt(k.total)} points: ${fmt(k.base)} from the cards and ${fmt(k.bonus)} from bonuses.${k.full && next ? ` ${next} needs ${fmt(s.grades[next] - k.total)} more.` : ''}${k.full ? '' : ' The set gets a grade once it is full.'}</p><p class="mut">${k.fo} first owner. ${k.fo < 5 ? `${5 - k.fo} more would add 150% to all their scores.` : k.fo < 10 && s.size >= 10 ? `${10 - k.fo} more would lift their bonus from 150% to 300%.` : k.fo < 20 && s.size >= 20 ? `${20 - k.fo} more would lift their bonus from 300% to 500%.` : 'That is the biggest first owner bonus this set allows.'}</p></div></div>`;
+  if (T.length) h += `<h2>${k.now === 'A' ? 'How to reach S' : 'Your road to S'}</h2><ul class="rows">${rows.map(g => { const p = r.plans[g], buy = p && p.team.filter(i => !own[i]);
+    return p ? `<li><span><b>Grade ${g}</b><br>${buy.length ? `Buy ${buy.length}: ${buy.slice(0, 4).map(nm).join(', ')}${buy.length > 4 ? ` and ${buy.length - 4} more` : ''}` : 'You already have the cards for this'}</span><span class="num" style="font-size:26px">${fmt(p.cost)} coins</span><button data-see="${g}">See the cards</button></li>`
+      : `<li><span><b>Grade ${g}</b><br>${k.pack[g] ? `Buying alone won't get you there. Fill the strongest line-up, then pack or earn ${k.pack[g].length} of its cards yourself as first owner. Best ones: ${k.pack[g].slice(0, 6).map(nm).join(', ')}.` : s.top && GR.indexOf(s.top) < GR.indexOf(g) ? `Not possible yet. ${s.top} is the highest grade this team can reach right now.` : "Can't be bought with today's market. You need more first owner cards."}</span></li>`; }).join('')}</ul>`;
+  else h += '<p class="msg">That is the top grade. This team is finished.</p>';
+  if (k.tips.length && T.length) h += `<h2>Best single upgrades</h2><p class="mut">One card in, one card out, using what you already have.</p><ul class="rows">${k.tips.map(t => `<li><span><b>${nm(t.in)}</b><br>in for ${nm(t.out)}</span><span>+${fmt(t.gain)} points${t.grade !== k.now ? `, takes you to <b>${t.grade}</b>` : ''}</span><span class="num" style="font-size:22px">${fmt(t.cost)} coins</span></li>`).join('')}</ul>`;
+  return h + `<h2>Your ${esc(s.name)} cards</h2><div class="album">${ownedIn(s).map(i => by.get(i)).sort((a, b) => b.score - a.score).map(c => sticker(c)).join('') || '<p>None marked yet.</p>'}</div>`; }
+function viewCheck() { const s = chk && setOf.get(chk.id), F = found1, groups = [...new Set(D.sets.map(x => x.group))].sort();
+  let h = `<div class="ask"><h2>Which players do you have?</h2><label>Your players<textarea id="names" rows="6" autocapitalize="words" placeholder="One per line, like:\nPedri\nRaphinha 88\nGavi bought">${esc(f.names)}</textarea></label><p class="mut">Add the rating if you have a special card. Write "bought" after a player from the market.</p>
+  <label>Team<select id="team"><option value="">Work it out from my players</option>${groups.map(g => `<optgroup label="${esc(g)}">${D.sets.filter(x => x.group === g).sort((a, b) => a.name.localeCompare(b.name)).map(x => `<option value="${esc(x.id)}"${x.id === f.team ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>`).join('')}</select></label>
+  <div class="seg" role="group" aria-label="How you got them"><button data-as="fo" aria-pressed="${f.as === 'fo'}">First owner</button><button data-as="own" aria-pressed="${f.as === 'own'}">Bought</button></div><button class="pri" id="go">Check my team</button><p id="say" role="status"></p></div>`;
+  if (F?.none) h += `<p class="msg">${F.L.length ? "I couldn't tell which team these players are from. Pick the team above and check again." : 'Type at least one player, or pick a team to grade the cards you already marked.'}</p>`;
+  if (F?.L && !F.none && F.L.length) { const bad = F.L.filter(l => !l.id), un = F.L.filter(l => l.id);
+    if (bad.length) h += `<p class="msg">Not found in ${esc(setOf.get(F.s).name)}: ${bad.map(l => esc(l.line)).join(', ')}. Check the spelling, or that they fit this team.</p>`;
+    h += `<details${un.some(l => l.unsure) ? ' open' : ''}><summary style="cursor:pointer;font-weight:600;min-height:44px">${un.length} players read. Fix any that are wrong</summary><ul class="rows">${F.L.map((l, i) => l.id ? `<li><span>${esc(l.line)}${l.unsure ? ' <b>(check this one)</b>' : ''}</span><select data-fix="${i}" aria-label="Card for ${esc(l.line)}"><option value="">Not this player</option>${l.opts.map(c => `<option value="${+c.id}"${c.id === l.id ? ' selected' : ''}>${esc(label(c))}</option>`).join('')}</select></li>` : '').join('')}</ul></details>`; }
+  if (chk) h += `<div id="res">${chk.k ? result(s, chk.k, chk.r) : '<p class="msg">Grading your team…</p>'}</div>`;
+  main.innerHTML = h; }
+function runCheck() { found1 = readNames(); if (found1.none) { chk = null; viewCheck(); return; }
+  for (const l of found1.L) if (l.id) { l.prev = own[l.id]; own[l.id] = l.as || f.as; } save(); chk = { id: found1.s }; ask(setOf.get(found1.s)); viewCheck(); ($('#res') || main).scrollIntoView({ block: 'start' }); }
+const here = () => { const h = location.hash.slice(1); return h || 'check'; };
 function draw() { if (!D) return; const h = here(), s = setOf.get(h);
-  for (const n of ['sets', 'cards', 'buy']) (h === n || s && n === 'sets') ? $('#n-' + n).setAttribute('aria-current', 'page') : $('#n-' + n).removeAttribute('aria-current');
-  s ? viewSet(s) : h === 'cards' ? viewCards() : h === 'buy' ? viewBuy() : viewSets(); }
+  for (const n of ['check', 'sets', 'cards', 'buy']) (h === n || s && n === 'sets') ? $('#n-' + n).setAttribute('aria-current', 'page') : $('#n-' + n).removeAttribute('aria-current');
+  s ? viewSet(s) : h === 'cards' ? viewCards() : h === 'buy' ? viewBuy() : h === 'sets' ? viewSets() : viewCheck(); }
 const still = fn => { const y = scrollY, a = document.activeElement, id = a?.id, o = a?.dataset?.own, sel = a?.selectionStart; fn(); scrollTo(0, y); const e = id ? document.getElementById(id) : o ? $(`[data-own="${o}"]`) : null; if (e) { e.focus({ preventScroll: true }); try { if (sel != null) e.setSelectionRange(sel, sel); } catch {} } };
 
 /* ---- events ---- */
@@ -78,12 +119,17 @@ document.addEventListener('click', e => { const b = e.target.closest('button'); 
   if (b.id.startsWith('n-')) location.hash = b.id.slice(2); else if (b.dataset.set) { f.sq = ''; location.hash = b.dataset.set; } else if (b.dataset.go) location.hash = b.dataset.go;
   else if (b.dataset.goal) { aim[s.id] = b.dataset.goal; if (list[s.id]) { list[s.id] = b.dataset.goal; save(); } still(draw); }
   else if (b.dataset.list) { list[s.id] === b.dataset.list ? delete list[s.id] : list[s.id] = b.dataset.list; save(); still(draw); }
+  else if (b.dataset.as) { f.as = b.dataset.as; document.querySelectorAll('[data-as]').forEach(x => x.setAttribute('aria-pressed', x === b)); }
+  else if (b.id === 'go') runCheck();
+  else if (b.dataset.see) { aim[chk.id] = b.dataset.see; location.hash = chk.id; }
   else if (b.id === 'only') { f.only = !f.only; viewCards(); }
   else if (b.id === 'copy') navigator.clipboard.writeText($('#code').value).then(() => $('#said').textContent = 'Copied.', () => { $('#code').select(); $('#said').textContent = 'Press copy on your keyboard.'; });
   else if (b.id === 'load') { try { const d = JSON.parse($('#code').value), o = {}, l = {}; for (const i in d.own) if (by.has(+i) && ['own', 'fo'].includes(d.own[i])) o[i] = d.own[i]; for (const i in d.list || {}) if (setOf.has(i) && GR.includes(d.list[i])) l[i] = d.list[i]; own = o; list = l; box = ''; save(); viewCards(); $('#said').textContent = `Loaded ${Object.keys(o).length} cards.`; } catch { $('#said').textContent = "That isn't an album code. Copy the whole code and try again."; } } });
-document.addEventListener('input', e => { const t = e.target; if (t.id === 'q') { f.q = t.value; sets(); } if (t.id === 'cq') { f.cq = t.value; cards(); } if (t.id === 'sq') { f.sq = t.value; fits(setOf.get(here())); } if (t.id === 'code') box = t.value; });
+document.addEventListener('input', e => { const t = e.target; if (t.id === 'q') { f.q = t.value; sets(); } if (t.id === 'cq') { f.cq = t.value; cards(); } if (t.id === 'sq') { f.sq = t.value; fits(setOf.get(here())); } if (t.id === 'code') box = t.value; if (t.id === 'names') f.names = t.value; });
 document.addEventListener('change', e => { const t = e.target; if (t.id === 'grp') { f.grp = t.value; sets(); } if (t.id === 'sort') { f.sort = t.value; sets(); }
-  if (t.dataset.own != null) { const id = t.dataset.own; t.value ? own[id] = t.value : delete own[id]; save(); const s = setOf.get(here());
+  if (t.id === 'team') f.team = t.value;
+  if (t.dataset.fix != null) { const l = found1.L[t.dataset.fix]; if (l.id) l.prev ? own[l.id] = l.prev : delete own[l.id]; l.id = +t.value || null; l.unsure = false; if (l.id) { l.prev = own[l.id]; own[l.id] = l.as || f.as; } save(); ask(setOf.get(chk.id)); }
+  if (t.dataset.own != null) { const id = t.dataset.own; t.value ? own[id] = t.value : delete own[id]; save(); const s = setOf.get(here()); if (here() === 'check' && chk) ask(setOf.get(chk.id));
     if (s) { want(s, true); t.closest('.st').outerHTML = sticker(by.get(+id)); } else still(draw); } });
 addEventListener('hashchange', () => { draw(); scrollTo(0, 0); });
 addEventListener('claude:export', e => { if (D && here() === 'cards') e.detail.setRows('#cl', found().map(c => ({ Player: c.name, Rating: String(c.rating), Version: c.version, Club: c.clubName, Price: c.price == null ? 'Not on the market' : fmt(c.price), Have: own[c.id] === 'fo' ? 'First owner' : own[c.id] ? 'Bought' : 'No' }))); });
@@ -91,10 +137,10 @@ window.claude?.hot?.snapshot?.(() => ({ f, aim, box }));
 
 async function start(old) { if (old?.f) { f = { ...f, ...old.f }; aim = old.aim || {}; box = old.box || ''; }
   try { D = await ALBUM.load(); } catch { $('#stamp').textContent = 'The card list did not load. Refresh to try again.'; return; }
-  for (const c of D.cards) { c.key = plain(c.name + ' ' + c.clubName + ' ' + c.version + (c.holo ? ' holographic' : '')); by.set(c.id, c); } for (const s of D.sets) { s.key = plain(s.name); setOf.set(s.id, s); }
+  for (const c of D.cards) { c.key = plain(c.name + ' ' + c.clubName + ' ' + c.version + (c.holo ? ' holographic' : '')); c.words = words(c.name); by.set(c.id, c); } for (const s of D.sets) { s.key = plain(s.name); s.clubs = /leagues|rarities/.test(s.id.split('-')[0]) ? null : new Set(s.cards.map(i => by.get(i)?.club)); setOf.set(s.id, s); }
   D.ranked = D.cards.slice().sort((a, b) => b.rating - a.rating || b.score - a.score);
   W = ALBUM.worker(); W.postMessage({ cards: D.cards, sets: D.sets, tags: D.tags });
-  W.onmessage = ({ data: m }) => { memo[m.id] = { key: m.key, r: m.r }; busy = null; pump(); const h = here(); if (h === m.id || h === 'buy') still(draw); else if (h === 'sets') { if (!queue.length || queue.length % 8 === 0) sets(); } };
+  W.onmessage = ({ data: m }) => { if (m.k) { memo[m.id] = { key: m.key, r: m.r }; if (chk?.id === m.id && m.key === keyOf(setOf.get(m.id))) { chk.k = m.k; chk.r = m.r; if (here() === 'check') still(viewCheck); } return; } memo[m.id] = { key: m.key, r: m.r }; busy = null; pump(); const h = here(); if (h === m.id || h === 'buy') still(draw); else if (h === 'sets') { if (!queue.length || queue.length % 8 === 0) sets(); } };
   stamp(); draw();
   try { if (!window.claude?.use) return; const [db, user] = await Promise.all([claude.use('db'), claude.use('user')]), id = user && await user.id(); if (!db || !id) { note = 'Your marks are saved in this browser only.'; stamp(); return; }
     ref = db.doc('data/users/' + id + '/album');

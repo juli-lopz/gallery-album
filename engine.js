@@ -102,16 +102,31 @@
     for (let i = 0; i < rest.length; i++) { rest[i].fo = true; prep(t, tags); if (score(t, tags) >= need) return i + 1; }
     return null;
   }
-  root.Gallery = { GRADES, prep, score, gradeOf, solve, extraFirstOwners };
+  // What the owned cards score by themselves, and the best single buys to add to them.
+  function check(set, cards, own, tags) {
+    const r = solve(set, cards, own, tags), mine = cards.filter(c => own[c.id]), only = {}; for (const c of mine) only[c.id] = own[c.id];
+    const full = mine.length >= set.size, m = full ? solve({ ...set, seeds: {} }, mine, only, tags).max : null;
+    const team = m ? m.team : prep(mine.map(c => ({ ...c, fo: own[c.id] === 'fo', owned: true, cost: 0 })), tags), s = score(team, tags, true), tips = [];
+    if (full) { const inT = new Set(team.map(c => c.id)), t = team.slice();
+      for (const c of prep(cards.filter(c => !own[c.id] && c.price != null).map(c => ({ ...c, fo: false })), tags)) { if (inT.has(c.id)) continue; let b = null;
+        for (let i = 0; i < t.length; i++) { const o = t[i]; t[i] = c; const v = score(t, tags) - s.total; t[i] = o; if (v > 0 && (!b || v > b.gain)) b = { in: c.id, out: o.id, gain: v, cost: c.price, grade: gradeOf(s.total + v, set.grades) }; } if (b) tips.push(b); } }
+    const now = full ? gradeOf(s.total, set.grades) : null, up = x => GRADES.indexOf(x.grade) > GRADES.indexOf(now);
+    const jump = tips.filter(up).sort((a, b) => GRADES.indexOf(b.grade) - GRADES.indexOf(a.grade) || a.cost - b.cost).slice(0, 3), val = tips.filter(x => !jump.includes(x)).sort((a, b) => b.gain / (b.cost + 300) - a.gain / (a.cost + 300)).slice(0, 6 - jump.length);
+    const pack = {};
+    for (const g of GRADES) if (r.max && set.grades[g] != null && r.max.total < set.grades[g]) { const n = extraFirstOwners(r.max.team, tags, set.grades[g]); if (n) pack[g] = r.max.team.filter(c => !c.fo).sort((a, b) => b.score - a.score).slice(0, n).map(c => c.id); }
+    return { r, full, have: mine.length, fo: mine.filter(c => own[c.id] === 'fo').length, now, total: s.total, base: s.base, bonus: s.bonus, tags: s.tags, team: team.map(c => c.id), tips: [...jump, ...val], pack };
+  }
+  root.Gallery = { check, GRADES, prep, score, gradeOf, solve, extraFirstOwners };
 })(typeof self !== 'undefined' ? self : globalThis);
 // As a web worker: first message loads the data, later ones ask for one set.
 if (typeof importScripts === 'function') {
   let by, sets, tags; const G = self.Gallery;
   onmessage = ({ data: m }) => {
     if (m.cards) { by = new Map(m.cards.map(c => [c.id, c])); sets = new Map(m.sets.map(s => [s.id, s])); tags = m.tags; return; }
-    const s = sets.get(m.id), r = G.solve(s, s.cards.map(i => by.get(i)), m.own, tags), slim = p => p && { ...p, team: p.team.map(c => c.id) };
+    const s = sets.get(m.id), cs = s.cards.map(i => by.get(i)), k = m.check ? G.check(s, cs, m.own, tags) : null, r = k ? k.r : G.solve(s, cs, m.own, tags), slim = p => p && { ...p, team: p.team.map(c => c.id) };
     const next = G.GRADES.slice(G.GRADES.indexOf(r.best) + 1).find(g => s.grades[g] != null), plans = {};
     for (const g in r.plans) plans[g] = slim(r.plans[g]);
-    postMessage({ key: m.key, id: m.id, r: { short: r.short, best: r.best, plans, max: slim(r.max), next, extra: r.max && next ? G.extraFirstOwners(r.max.team, tags, s.grades[next]) : null } });
+    if (k) delete k.r;
+    postMessage({ key: m.key, id: m.id, k, r: { short: r.short, best: r.best, plans, max: slim(r.max), next, extra: r.max && next ? G.extraFirstOwners(r.max.team, tags, s.grades[next]) : null } });
   };
 }
