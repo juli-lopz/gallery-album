@@ -8,4 +8,7 @@ const ALBUM = { faces: true, photo: true, worker: () => new Worker('engine.js'),
     d = await new Promise(ok => m.querySelector('form').addEventListener('submit', async e => { e.preventDefault(); const p = clean(m.querySelector('#pass').value), no = m.querySelector('#no'); no.textContent = 'Opening…'; try { const x = await open(p); try { localStorage.gPass = p; } catch {} ok(x); } catch { no.textContent = "That passcode didn't work. Check it and try again."; } })); }
   ALBUM.rarities = d.rarities; return d; } };
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-{ const t = Date.now(); document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - t > 6 * 36e5) location.reload(); }); }
+{ const t = Date.now(), BUILD = '0f3978f597'; // when a newer app is online: reload right after opening, otherwise offer a button
+  const look = async () => { try { const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }), v = r.ok && (await r.text()).trim(); if (!v || v === BUILD || document.getElementById('upd')) return; if (Date.now() - t < 5000 && sessionStorage.gTried !== v) { sessionStorage.gTried = v; location.reload(); return; }
+    const b = document.createElement('button'); b.id = 'upd'; b.textContent = 'New version ready. Tap to update'; b.className = 'pri'; b.style.cssText = 'position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:9;min-height:52px;box-shadow:0 4px 18px #0006'; b.onclick = e => { e.stopPropagation(); location.reload(); }; document.body.append(b); } catch {} };
+  look(); document.addEventListener('visibilitychange', () => { if (document.hidden) return; Date.now() - t > 6 * 36e5 ? location.reload() : look(); }); }
