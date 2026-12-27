@@ -102,6 +102,42 @@
     for (let i = 0; i < rest.length; i++) { rest[i].fo = true; prep(t, tags); if (score(t, tags) >= need) return i + 1; }
     return null;
   }
+  // Keep every owned card and choose what to buy for the empty slots: highest grade first, then the lowest cost.
+  function finish(set, cards, own, tags) {
+    const mine = prep(cards.filter(c => own[c.id]).map(c => ({ ...c, fo: own[c.id] === 'fo', owned: true, cost: 0 })), tags), n = set.size - mine.length;
+    const all = prep(cards.filter(c => !own[c.id] && c.price != null).map(c => ({ ...c, fo: false, cost: c.price })), tags);
+    if (n < 1 || !mine.length || all.length < n) return null;
+    const val = a => score([...mine, ...a], tags), keep = new Set(), add = (f, k) => all.slice().sort((a, b) => f(b) - f(a)).slice(0, k).forEach(c => keep.add(c)), base = val([]), one = new Map(all.map(c => [c, val([c]) - base]));
+    add(c => one.get(c), 50); add(c => -c.cost + one.get(c) / 1e6, 40); add(c => one.get(c) / (c.cost + 200), 50); add(c => one.get(c) / (c.cost + 5000), 30);
+    const pool = n === 1 ? all : [...keep]; let seen = [];
+    if (n === 1) seen = pool.map(c => [c]);
+    else if (n === 2) { for (let i = 0; i < pool.length; i++) for (let j = 0; j < i; j++) seen.push([pool[i], pool[j]]); }
+    else for (const l of [0, .003, .01, .03, .1, .3, 1, 3, 10, 40]) {
+      const f = c => one.get(c) - l * c.cost, t = pool.slice().sort((a, b) => f(b) - f(a)).slice(0, n); let v = val(t) - l * costOf(t);
+      for (let go = true, k = 0; go && k < 12; k++) { go = false; for (const c of pool) { if (t.includes(c)) continue; let bi = -1, bv = v + 1e-6; for (let i = 0; i < n; i++) { const o = t[i]; t[i] = c; const x = val(t) - l * costOf(t); t[i] = o; if (x > bv) { bv = x; bi = i; } } if (bi >= 0) { t[bi] = c; v = bv; go = true; } } }
+      seen.push(t); }
+    const sc = seen.map(t => [val(t), costOf(t), t]), max = sc.reduce((a, b) => b[0] > a[0] ? b : a), g = gradeOf(max[0], set.grades), need = g ? set.grades[g] : max[0];
+    const by = all.slice().sort((a, b) => a.cost - b.cost || one.get(b) - one.get(a)), cheap = (a, b) => a[1] - b[1] || b[0] - a[0];
+    let best = sc.filter(x => x[0] >= need).reduce((a, b) => cheap(b, a) < 0 ? b : a)[2].slice();
+    if (n > 2) {
+      const stop = Date.now() + 1500; // phones: good answer fast beats a perfect one slowly
+      const single = t => { for (let go = true; go;) { go = false; for (let i = 0; i < n; i++) for (const c of by) { if (c.cost >= t[i].cost) break; if (t.includes(c)) continue; const o = t[i]; t[i] = c; if (val(t) >= need) { go = true; break; } t[i] = o; } } return t; };
+      // one strong card (or two) can carry the score: start from each, fill up with the cheapest, then add what is still missing
+      const starts = sc.filter(x => x[0] >= need).map(x => x[2].slice()), strong = pool.slice().sort((a, b) => one.get(b) / (b.cost + 1000) - one.get(a) / (a.cost + 1000)).slice(0, 40), low = by.slice(0, n + 4);
+      for (let i = 0; i < strong.length; i++) for (let j = -1; j < Math.min(i, 14); j++) { if (Date.now() > stop - 900) break; const t = [strong[i]]; if (j >= 0) t.push(strong[j]); for (const c of low) if (t.length < n && !t.includes(c)) t.push(c);
+        for (let k = 0; k < n && val(t) < need; k++) { let bi = -1, bc, br = 0; const v = val(t), i = t.reduce((m, c, x) => one.get(c) < one.get(t[m]) ? x : m, 0), o = t[i]; for (const c of strong) { if (t.includes(c)) continue; t[i] = c; const r = Math.min(val(t), need) - v, q = r / Math.max(c.cost - o.cost, 50); if (r > 0 && q > br) { br = q; bc = c; bi = i; } } t[i] = o; if (bi < 0) break; t[bi] = bc; }
+        if (val(t) >= need) starts.push(t); }
+      const uniq = [...new Map(starts.map(t => [t.map(c => c.id).sort().join(), t])).values()].sort((a, b) => costOf(a) - costOf(b)).slice(0, 25).map(single).sort((a, b) => costOf(a) - costOf(b)).slice(0, 4);
+      const near = [...new Set([...by.slice(0, 30), ...strong])];
+      const pair = t => { for (let go = true, k = 0; go && k < 5; k++) { go = false; for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) { if (Date.now() > stop) return t; const a = t[i], b = t[j]; let bc = a.cost + b.cost, bp = null;
+        for (let x = 0; x < near.length; x++) for (let y = 0; y < x; y++) { const p = near[x], q = near[y]; if (p.cost + q.cost >= bc || t.includes(p) || t.includes(q)) continue; t[i] = p; t[j] = q; if (val(t) >= need) { bc = p.cost + q.cost; bp = [p, q]; } t[i] = a; t[j] = b; }
+        if (bp) { t[i] = bp[0]; t[j] = bp[1]; go = true; } } } return t; };
+      best = uniq.map(pair).reduce((a, b) => costOf(b) < costOf(a) ? b : a);
+    }
+    const alts = best.map((o, i) => { const L = []; for (const c of by) { if (L.length === 3) break; if (best.includes(c)) continue; best[i] = c; if (val(best) >= need) L.push(c.id); best[i] = o; } return L; });
+    const s = score([...mine, ...best], tags, true), next = GRADES.slice(GRADES.indexOf(g) + 1).find(x => set.grades[x] != null) || null;
+    return { n, grade: g, total: s.total, cost: costOf(best), picks: best.map(c => c.id), alts, next, gap: next ? set.grades[next] - s.total : 0, most: next ? set.grades[next] - max[0] : 0, packed: next ? gradeOf(score(prep([...mine, ...best].map(c => ({ ...c, fo: c.fo || !c.owned })), tags), tags), set.grades) : null, tight: g && s.total < need * 1.02 };
+  }
   // What the owned cards score by themselves, and the best single buys to add to them.
   function check(set, cards, own, tags) {
     const r = solve(set, cards, own, tags), mine = cards.filter(c => own[c.id]), only = {}; for (const c of mine) only[c.id] = own[c.id];
@@ -114,9 +150,9 @@
     const jump = tips.filter(up).sort((a, b) => GRADES.indexOf(b.grade) - GRADES.indexOf(a.grade) || a.cost - b.cost).slice(0, 3), val = tips.filter(x => !jump.includes(x)).sort((a, b) => b.gain / (b.cost + 300) - a.gain / (a.cost + 300)).slice(0, 6 - jump.length);
     const pack = {};
     for (const g of GRADES) if (r.max && set.grades[g] != null && r.max.total < set.grades[g]) { const n = extraFirstOwners(r.max.team, tags, set.grades[g]); if (n) pack[g] = r.max.team.filter(c => !c.fo).sort((a, b) => b.score - a.score).slice(0, n).map(c => c.id); }
-    return { r, full, have: mine.length, fo: mine.filter(c => own[c.id] === 'fo').length, now, total: s.total, base: s.base, bonus: s.bonus, tags: s.tags, team: team.map(c => c.id), tips: [...jump, ...val], pack };
+    return { r, fill: full ? null : finish(set, cards, own, tags), full, have: mine.length, fo: mine.filter(c => own[c.id] === 'fo').length, now, total: s.total, base: s.base, bonus: s.bonus, tags: s.tags, team: team.map(c => c.id), tips: [...jump, ...val], pack };
   }
-  root.Gallery = { check, GRADES, prep, score, gradeOf, solve, extraFirstOwners };
+  root.Gallery = { check, finish, GRADES, prep, score, gradeOf, solve, extraFirstOwners };
 })(typeof self !== 'undefined' ? self : globalThis);
 // As a web worker: first message loads the data, later ones ask for one set.
 if (typeof importScripts === 'function') {
