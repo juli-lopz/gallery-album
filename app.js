@@ -6,6 +6,7 @@ const EA = 'https://www.ea.com/ea-sports-fc/ultimate-team/web-app/content/27A3C9
 let D, W, by = new Map(), setOf = new Map(), own = {}, list = {}, memo = {}, aim = {}, note = '', ref = null, ready = false, box = '';
 let f = { q: '', grp: '', sort: 'name', cq: '', sq: '', only: false, names: '', find: '', team: '', as: 'fo' };
 let lv = { need: '', have: '', budget: '', few: 1, pts: {}, skip: {} }, plan = null, planKey = '', planNo = 0;
+let shots = [], shotSay = '', shotAs = 'fo', shotBusy = false;
 let found1 = null, chk = null;
 try { own = JSON.parse(localStorage.gOwn || '{}'); list = JSON.parse(localStorage.gList || '{}'); lv = { ...lv, ...JSON.parse(localStorage.gLevel || '{}') }; } catch {}
 const keep = () => { try { localStorage.gOwn = JSON.stringify(own); localStorage.gList = JSON.stringify(list); localStorage.gLevel = JSON.stringify(lv); } catch {} };
@@ -117,11 +118,24 @@ function team(id) { if (chk?.id !== id) chk = { id }; try { localStorage.gTeam =
 function mark(id, v) { const c = by.get(id), say = $('#added'); v ? own[id] = v : delete own[id]; save();
   const pickedSet = setOf.get(f.team), s = pickedSet && pickedSet.cards.includes(id) ? pickedSet : chk && !v && setOf.get(chk.id).cards.includes(id) ? setOf.get(chk.id) : clubSet(c) || (chk && setOf.get(chk.id).cards.includes(id) ? setOf.get(chk.id) : null);
   if (s) team(s.id); if (say) say.textContent = v ? `${label(c)} saved as ${v === 'fo' ? 'first owner' : 'bought'}. ${s ? `${s.name}: ${ownedIn(s).length} of ${s.size} cards.` : 'Pick a team below to grade it.'}` : `${label(c)} removed.`; }
+/* ---- players from a picture ---- */
+function drawShots() { const box = $('#shots'); if (!box) return; const n = shots.filter(x => x.id).length, doubt = shots.filter(x => x.id && !x.sure).length;
+  box.innerHTML = (shotSay ? `<p class="msg" role="status">${esc(shotSay)}</p>` : '') + (shots.length ? `<h2>${n} ${n === 1 ? 'card' : 'cards'} found</h2><p class="mut">Your picture is on the left. ${doubt ? `Check the ${doubt} marked in yellow. ` : ''}Holographic cards look the same to the reader, so pick those yourself. If a player is missing, search for them above.</p>
+  <div class="seg" role="group" aria-label="How you got them"><button data-shotas="fo" aria-pressed="${shotAs === 'fo'}">All first owner</button><button data-shotas="own" aria-pressed="${shotAs === 'own'}">All bought</button></div>
+  <ul class="shots">${shots.map((x, i) => { const c = x.id && by.get(x.id); return `<li class="${x.id && !x.sure ? 'chk' : ''}"><img src="${x.crop}" alt="From your picture"><div><b>${c ? esc(c.name) : "Couldn't read this one"}</b>${c && !x.sure ? '<span class="mut">Check this one</span>' : c ? '' : '<span class="mut">Pick it here, or search the name above</span>'}<select data-shot="${i}" aria-label="Card ${i + 1}"><option value="">Leave out</option>${x.opts.map(o => `<option value="${+o}"${o === x.id ? ' selected' : ''}>${esc(label(by.get(o)))}</option>`).join('')}</select><select data-how="${i}" aria-label="How you got card ${i + 1}"><option value="fo"${x.as === 'fo' ? ' selected' : ''}>First owner</option><option value="own"${x.as === 'own' ? ' selected' : ''}>Bought</option></select></div></li>`; }).join('')}</ul>
+  <div class="tools"><button class="pri" id="shotsave"${n && !shotBusy ? '' : ' disabled'}>Save ${n} ${n === 1 ? 'card' : 'cards'}</button><button id="shotdrop">Cancel</button></div>` : ''); }
+async function readPics(files) { if (shotBusy) return; shotBusy = true; shots = []; let k = 0; const say = t => { shotSay = files.length > 1 ? `Picture ${k} of ${files.length}: ${t}` : t; const m = $('#shots .msg'); if (m) m.textContent = shotSay; else drawShots(); }, bad = [];
+  try { if (!window.CardReader) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'reader.js'; s.onload = ok; s.onerror = no; document.head.append(s); });
+    for (const file of files) { k++; try { const R = await CardReader.read(file, D.cards, say); if (!R.length) bad.push(k); for (const x of R) if (!x.id || !shots.some(y => y.id === x.id)) shots.push({ ...x, as: x.id && own[x.id] || shotAs }); drawShots(); } catch (e) { console.warn(e); bad.push(k); } }
+    shotSay = bad.length ? `${files.length === 1 ? "I couldn't find any cards in that picture." : `I found no cards in picture ${bad.join(', ')}.`} Use a straight screenshot where each card shows its name and stats.` : '';
+  } catch (e) { console.warn(e); shotSay = "The picture reader didn't load. Check your connection and try again."; } shotBusy = false; drawShots(); }
+function saveShots() { const L = shots.filter(x => x.id), T = new Map(); for (const x of L) { own[x.id] = x.as; const s = clubSet(by.get(x.id)); if (s) T.set(s.id, (T.get(s.id) || 0) + 1); } save(); shots = []; shotSay = '';
+  const pick = setOf.get(f.team) ? f.team : [...T].sort((a, b) => b[1] - a[1])[0]?.[0]; drawShots(); hits(); if (pick) team(pick); $('#added').textContent = `${L.length} ${L.length === 1 ? 'card' : 'cards'} saved.${T.size > 1 && !f.team ? ` They are from ${T.size} teams. Choose one under Team to grade it.` : ''}${pick ? '' : ' Pick a team above to grade it.'}`; $('#added').scrollIntoView({ block: 'start' }); }
 function viewCheck() { const F = found1, groups = [...new Set(D.sets.map(x => x.group))].sort();
   if (!chk) { let t = ''; try { t = localStorage.gTeam || ''; } catch {} const s = setOf.get(t); if (s && ownedIn(s).length) { chk = { id: t }; ask(s); } }
   let h = `<div class="ask"><h2>Which players do you have?</h2><label>Search a player<input id="find" type="search" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" placeholder="Pedri" value="${esc(f.find || '')}"></label>
-  <label>Team<select id="team"><option value="">Any team</option>${groups.map(g => `<optgroup label="${esc(g)}">${D.sets.filter(x => x.group === g).sort((x, y) => x.name.localeCompare(y.name)).map(x => `<option value="${esc(x.id)}"${x.id === f.team ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>`).join('')}</select></label></div>
-  <p class="mut" id="hn" role="status"></p><p id="added" role="status"></p><div class="album" id="hits"></div>
+  ${ALBUM.photo ? '<div><label class="file" for="pic">Add a picture of your players</label><input id="pic" type="file" accept="image/*" multiple><p class="mut">Use screenshots that show the whole cards, not photos of a TV. They are read on your phone and never uploaded.</p></div>' : ''}<label>Team<select id="team"><option value="">Any team</option>${groups.map(g => `<optgroup label="${esc(g)}">${D.sets.filter(x => x.group === g).sort((x, y) => x.name.localeCompare(y.name)).map(x => `<option value="${esc(x.id)}"${x.id === f.team ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>`).join('')}</select></label></div>
+  <div id="shots"></div><p class="mut" id="hn" role="status"></p><p id="added" role="status"></p><div class="album" id="hits"></div>
   <div id="picked"></div><div id="res"></div>
   <details id="paste"${F ? ' open' : ''}><summary>Paste a whole list instead</summary><div class="ask"><label>Your players<textarea id="names" rows="6" autocapitalize="words" placeholder="One per line, like:\nPedri\nRaphinha 88\nGavi bought">${esc(f.names)}</textarea></label><p class="mut">Add the rating if you have a special card. Write "bought" after a player from the market.</p>
   <div class="seg" role="group" aria-label="How you got them"><button data-as="fo" aria-pressed="${f.as === 'fo'}">First owner</button><button data-as="own" aria-pressed="${f.as === 'own'}">Bought</button></div><button class="pri" id="go">Check my team</button></div>`;
@@ -129,7 +143,7 @@ function viewCheck() { const F = found1, groups = [...new Set(D.sets.map(x => x.
   if (F?.L && !F.none && F.L.length) { const bad = F.L.filter(l => !l.id), un = F.L.filter(l => l.id);
     if (bad.length) h += `<p class="msg">Not found in ${esc(setOf.get(F.s).name)}: ${bad.map(l => esc(l.line)).join(', ')}. Check the spelling, or that they fit this team.</p>`;
     h += `<h3>${un.length} players read. Fix any that are wrong</h3><ul class="rows">${F.L.map((l, i) => l.id ? `<li><span>${esc(l.line)}${l.unsure ? ' <b>(check this one)</b>' : ''}</span><select data-fix="${i}" aria-label="Card for ${esc(l.line)}"><option value="">Not this player</option>${l.opts.map(c => `<option value="${+c.id}"${c.id === l.id ? ' selected' : ''}>${esc(label(c))}</option>`).join('')}</select></li>` : '').join('')}</ul>`; }
-  main.innerHTML = h + '</details>'; hits(); answer(); }
+  main.innerHTML = h + '</details>'; hits(); answer(); drawShots(); }
 function runCheck() { found1 = readNames(); if (found1.none) { viewCheck(); $('#paste .msg')?.scrollIntoView({ block: 'center' }); return; }
   for (const l of found1.L) if (l.id) { l.prev = own[l.id]; own[l.id] = l.as || f.as; } save(); chk = { id: found1.s }; viewCheck(); team(found1.s); $('#picked').scrollIntoView({ block: 'start' }); }
 /* ---- level up ---- */
@@ -176,6 +190,8 @@ document.addEventListener('click', e => { const b = e.target.closest('button'); 
   else if (b.dataset.as) { f.as = b.dataset.as; document.querySelectorAll('[data-as]').forEach(x => x.setAttribute('aria-pressed', x === b)); }
   else if (b.id === 'go') runCheck();
   else if (b.id === 'plango') { for (const k of ['need', 'have', 'budget']) lv[k] = $('#' + k).value.trim(); save(); planned(); $('#plan').scrollIntoView({ block: 'start' }); }
+  else if (b.dataset.shotas) { shotAs = b.dataset.shotas; shots.forEach(x => x.as = shotAs); still(drawShots); }
+  else if (b.id === 'shotsave') saveShots(); else if (b.id === 'shotdrop') { shots = []; shotSay = ''; drawShots(); }
   else if (b.dataset.few) { lv.few = +b.dataset.few; document.querySelectorAll('[data-few]').forEach(x => x.setAttribute('aria-pressed', x === b)); save(); planned(); }
   else if (b.dataset.skip) { lv.skip[b.dataset.skip] ? delete lv.skip[b.dataset.skip] : lv.skip[b.dataset.skip] = 1; save(); planned(); }
   else if (b.dataset.see) { aim[chk.id] = b.dataset.see; location.hash = chk.id; }
@@ -185,6 +201,8 @@ document.addEventListener('click', e => { const b = e.target.closest('button'); 
 document.addEventListener('input', e => { const t = e.target; if (t.id === 'q') { f.q = t.value; sets(); } if (t.id === 'cq') { f.cq = t.value; cards(); } if (t.id === 'sq') { f.sq = t.value; fits(setOf.get(here())); } if (t.id === 'code') box = t.value; if (t.id === 'names') f.names = t.value; if (t.id === 'find') { f.find = t.value; $('#added').textContent = ''; hits(); } });
 document.addEventListener('toggle', e => { const t = e.target; if (t.dataset?.team == null || !t.open || !plan) return; const box = t.querySelector('.album'); if (!box.childElementCount) box.innerHTML = plan.steps[t.dataset.team].team.map(i => by.get(i)).sort((x, y) => !!own[x.id] - !!own[y.id] || y.price - x.price).map(c => sticker(c)).join(''); }, true);
 document.addEventListener('change', e => { const t = e.target;
+  if (t.id === 'pic') { const F = [...t.files]; t.value = ''; if (F.length) readPics(F); return; }
+  if (t.dataset.shot != null) { const x = shots[t.dataset.shot]; x.id = +t.value || null; x.sure = true; still(drawShots); return; } if (t.dataset.how != null) { shots[t.dataset.how].as = t.value; return; }
   if (t.dataset.pts != null) { const v = t.value.trim(), n = num(v); if (v && !n && v !== '0') { t.setAttribute('aria-invalid', 'true'); return; } t.removeAttribute('aria-invalid'); v ? lv.pts[t.dataset.pts] = n : delete lv.pts[t.dataset.pts]; t.value = v ? fmt(n) : ''; document.querySelectorAll(`[data-pts="${t.dataset.pts}"]`).forEach(x => x.value = t.value); save(); planned(); return; } if (t.id === 'grp') { f.grp = t.value; sets(); } if (t.id === 'sort') { f.sort = t.value; sets(); }
   if (t.id === 'team') { f.team = t.value; hits(); if (t.value) team(t.value); }
   if (t.dataset.fix != null) { const l = found1.L[t.dataset.fix]; if (l.id) l.prev ? own[l.id] = l.prev : delete own[l.id]; l.id = +t.value || null; l.unsure = false; if (l.id) { l.prev = own[l.id]; own[l.id] = l.as || f.as; } save(); ask(setOf.get(chk.id)); }

@@ -1,4 +1,4 @@
-const ALBUM = { faces: true, worker: () => new Worker('engine.js'), load: async () => {
+const ALBUM = { faces: true, photo: true, worker: () => new Worker('engine.js'), load: async () => {
   const get = async () => { const r = await fetch('data.bin', { cache: 'no-cache' }); if (!r.ok) throw Error('data'); return new Uint8Array(await r.arrayBuffer()); }, b = await get(), S = crypto.subtle;
   const open = async p => { const k = await S.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: b.slice(0, 16), iterations: 600000 }, await S.importKey('raw', new TextEncoder().encode(p), 'PBKDF2', false, ['deriveKey']), { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
     const raw = await S.decrypt({ name: 'AES-GCM', iv: b.slice(16, 28) }, k, b.slice(28)); return JSON.parse(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).text()); };
