@@ -94,7 +94,9 @@
       plans[g].tight = plans[g].total < need * 1.02;
     }
     for (let i = GRADES.length - 1, up = null; i >= 0; i--) { const p = plans[GRADES[i]]; if (p) { if (up && up.cost < p.cost) plans[GRADES[i]] = up; up = plans[GRADES[i]]; } }
-    return { plans, best: max.grade, max };
+    const curve = []; // best score for each amount of coins: [score, cost, card ids]
+    for (const x of [...seen, ...Object.values(plans).map(p => [p.total, p.cost, p.team])].sort((a, b) => a[1] - b[1] || b[0] - a[0])) if (!curve.length || x[0] > curve[curve.length - 1][0]) curve.push([x[0], x[1], x[2].map(c => c.id)]);
+    return { plans, best: max.grade, max, curve };
   }
   // Fewest cards of this team you would have to pack yourself instead of buying to reach `need`.
   function extraFirstOwners(team, tags, need) {
@@ -152,17 +154,51 @@
     for (const g of GRADES) if (r.max && set.grades[g] != null && r.max.total < set.grades[g]) { const n = extraFirstOwners(r.max.team, tags, set.grades[g]); if (n) pack[g] = r.max.team.filter(c => !c.fo).sort((a, b) => b.score - a.score).slice(0, n).map(c => c.id); }
     return { r, fill: full ? null : finish(set, cards, own, tags), full, have: mine.length, fo: mine.filter(c => own[c.id] === 'fo').length, now, total: s.total, base: s.base, bonus: s.bonus, tags: s.tags, team: team.map(c => c.id), tips: [...jump, ...val], pack };
   }
-  root.Gallery = { check, finish, GRADES, prep, score, gradeOf, solve, extraFirstOwners };
+  // Cheapest way to gain `need` points over many sets. curves: {set: [[score, cost, ids]]}, now: {set: score}, price: id -> coins still to pay.
+  // A card is paid for once and then counts in every set that can use it.
+  // fee: how many coins one set less is worth, to prefer shorter plans.
+  function levelUp(curves, now, need, budget, price, fee = 0, ms = 2500) {
+    const stop = Date.now() + ms, ids = Object.keys(curves), no = new Map(), pay = [], real = [], key = x => { let k = no.get(x); if (k == null) { no.set(x, k = pay.length); pay.push(price(x)); real.push(x); } return k; };
+    const base = ids.map(id => now[id] || 0), opt = ids.map((id, i) => curves[id].filter(o => o[0] > base[i]).map(o => ({ s: o[0], c: Int32Array.from(o[2], key).filter(k => pay[k] > 0), team: o[2] })));
+    const used = new Uint16Array(pay.length), mark = new Uint32Array(pay.length), at = ids.map(() => null); let gain = 0, cost = 0, tick = 0, fees = 0;
+    const val = i => at[i] ? at[i].s : base[i];
+    const extra = (i, o) => { const a = at[i]; let c = (o ? fee : 0) - (a ? fee : 0); tick++; if (o) for (const k of o.c) { mark[k] = tick; if (!used[k]) c += pay[k]; } if (a) for (const k of a.c) if (used[k] === 1 && mark[k] !== tick) c -= pay[k]; return c; };
+    const put = (i, o) => { fees += (o ? fee : 0) - (at[i] ? fee : 0); cost += extra(i, o); gain += (o ? o.s : base[i]) - val(i); if (at[i]) for (const k of at[i].c) used[k]--; if (o) for (const k of o.c) used[k]++; at[i] = o; };
+    const load = p => { ids.forEach((_, i) => put(i, null)); p.forEach((o, i) => o && put(i, o)); };
+    const ends = [];
+    for (let k = 0; k < 2500 && gain < need; k++) { let bi = -1, bo, br = -1, ei = -1, eo, ec = Infinity;
+      for (let i = 0; i < ids.length; i++) { const v = val(i); for (const o of opt[i]) { const g = o.s - v; if (g <= 0) continue; const c = extra(i, o); if (cost + c - fees - (at[i] ? 0 : fee) > budget) continue; const q = g / Math.max(c, 1); if (q > br) { br = q; bi = i; bo = o; } if (gain + g >= need && c < ec) { ec = c; ei = i; eo = o; } } }
+      if (ei >= 0) { const p = at.slice(); p[ei] = eo; ends.push([cost + ec, p]); } if (bi < 0) break; put(bi, bo); }
+    if (gain >= need) ends.push([cost, at.slice()]);
+    const reached = ends.length > 0, tries = reached ? ends.sort((a, b) => a[0] - b[0]).slice(0, 8) : [[cost, at.slice()]]; let best = null;
+    // drop or shrink whatever is not needed; with `trade`, also give up points in one set to win them cheaper in another
+    const tidy = trade => { for (let go = true; go && Date.now() < stop;) { go = false; let bs = 0, bm = null;
+      for (let i = 0; i < ids.length; i++) if (at[i]) for (const o of [null, ...opt[i]]) { if (o === at[i]) continue; const g = (o ? o.s : base[i]) - val(i), c = extra(i, o); if (gain + g >= need) { if (c < bs) { bs = c; bm = [[i, o]]; } continue; }
+        if (!trade || c >= bs || Date.now() > stop) continue; const was = at[i]; put(i, o); for (let j = 0; j < ids.length; j++) { if (j === i) continue; const v = val(j); for (const q of opt[j]) if (gain + q.s - v >= need) { const c2 = c + extra(j, q); if (c2 < bs) { bs = c2; bm = [[i, o], [j, q]]; } } } put(i, was); }
+      if (bm) { for (const m of bm) put(...m); go = true; } } };
+    const keep = () => { if (!best || (reached ? cost < best.cost : gain > best.gain)) best = { gain, cost, at: at.slice() }; };
+    for (const [, p] of tries) { load(p); if (reached) { tidy(false); if (tries.length < 4 || p === tries[0][1] || p === tries[1][1] || p === tries[2][1]) tidy(true); } keep(); }
+    if (reached) { load(best.at); tidy(true); keep(); }
+    load(best.at); best.cost = cost - fees;
+    const seen = new Set(), rest = best.at.map((o, i) => [i, o]).filter(x => x[1]), steps = []; // best value first, so a shared card is charged to the first set that needs it
+    while (rest.length) { let bi = 0, bq = -1, bc = 0; rest.forEach(([i, o], n) => { let c = 0; for (const k of o.c) if (!seen.has(k)) c += pay[k]; const q = (o.s - base[i]) / Math.max(c, 1); if (q > bq) { bq = q; bi = n; bc = c; } }); const [[i, o]] = rest.splice(bi, 1); for (const k of o.c) seen.add(k); steps.push({ id: ids[i], score: o.s, gain: o.s - base[i], cost: bc, team: o.team }); }
+    return { reached, gain: best.gain, cost: best.cost, steps };
+  }
+  // Score of this line-up if enough of its cards were packed to reach the next First Owner bonus.
+  function packed(team, tags) { const ft = tags.find(t => t.by === 'fo'), n = team.filter(c => c.fo).length, t = ft && ft.tiers.find(x => x[0] > n && x[0] <= team.length); if (!t) return null;
+    let k = t[0] - n; const up = team.slice().sort((a, b) => b.score - a.score).map(c => c.fo || k-- <= 0 ? c : { ...c, fo: true }); return { n: t[0] - n, score: score(prep(up, tags), tags) }; }
+  root.Gallery = { levelUp, packed, check, finish, GRADES, prep, score, gradeOf, solve, extraFirstOwners };
 })(typeof self !== 'undefined' ? self : globalThis);
 // As a web worker: first message loads the data, later ones ask for one set.
 if (typeof importScripts === 'function') {
   let by, sets, tags; const G = self.Gallery;
   onmessage = ({ data: m }) => {
     if (m.cards) { by = new Map(m.cards.map(c => [c.id, c])); sets = new Map(m.sets.map(s => [s.id, s])); tags = m.tags; return; }
+    if (m.level) { const r = G.levelUp(m.curves, m.now, m.need, m.budget || Infinity, i => m.own[i] ? 0 : by.get(i).price ?? 0, m.fee || 0); for (const x of r.steps) x.pack = G.packed(x.team.map(i => ({ ...by.get(i), fo: m.own[i] === 'fo' })), tags); postMessage({ level: m.level, r }); return; }
     const s = sets.get(m.id), cs = s.cards.map(i => by.get(i)), k = m.check ? G.check(s, cs, m.own, tags) : null, r = k ? k.r : G.solve(s, cs, m.own, tags), slim = p => p && { ...p, team: p.team.map(c => c.id) };
     const next = G.GRADES.slice(G.GRADES.indexOf(r.best) + 1).find(g => s.grades[g] != null), plans = {};
     for (const g in r.plans) plans[g] = slim(r.plans[g]);
     if (k) delete k.r;
-    postMessage({ key: m.key, id: m.id, k, r: { short: r.short, best: r.best, plans, max: slim(r.max), next, extra: r.max && next ? G.extraFirstOwners(r.max.team, tags, s.grades[next]) : null } });
+    postMessage({ key: m.key, id: m.id, k, r: { short: r.short, best: r.best, plans, max: slim(r.max), curve: r.curve || [], next, extra: r.max && next ? G.extraFirstOwners(r.max.team, tags, s.grades[next]) : null } });
   };
 }
